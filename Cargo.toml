@@ -1,0 +1,25 @@
+[workspace]
+members = [".", "examples/*"]
+
+[package]
+name = "tiny-code-reader"
+version = "0.1.0"
+edition = "2024"
+authors = ["Brandon Saint-John"]
+license = "MIT OR Apache-2.0"
+rust-version = "1.85"
+keywords = ["tiny-code-reader", "useful-sensors", "qr-code", "i2c"]
+categories = ["embedded", "no-std"]
+
+[dependencies]
+defmt = { version = "1.0.1", optional = true }
+embedded-hal = "1.0.0"
+
+[features]
+defmt = ["dep:defmt"]
+
+[dev-dependencies]
+embedded-hal-mock = { version = "0.11.1", features = [
+    "eh1",
+    "embedded-time",
+], default-features = false }
