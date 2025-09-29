@@ -1,4 +1,6 @@
-#![doc = include_str!("../README.md")]
+//! This crate implements an `embedded-hal` driver for the Tiny Code Reader from Useful Sensors.
+#![warn(missing_docs)]
+#![warn(missing_debug_implementations)]
 #![no_std]
 
 #[cfg(test)]
@@ -16,7 +18,37 @@ const LED_ON: u8 = 0x01;
 
 /// Implements the driver for Tiny Code Reader from Useful Sensors
 ///
-/// Max I2C speed: 400 kHz
+/// | Settings | Amount | Measurement | 
+/// | -------- | ------ | ----------- |
+/// | Max I2C speed | 400  | kHz |
+/// | Voltage | 3.3 | V |
+///
+/// For more information, checkout the [developer guide](https://github.com/moonshine-ai/tiny_code_reader_docs/blob/main/README.md).
+///
+/// ## Usage
+/// ```
+/// # use embedded_hal_mock::eh1::i2c::{Mock, Transaction};
+/// # use tiny_code_reader::TCRError;
+/// use tiny_code_reader::TinyCodeReader;
+///
+/// # fn main() -> Result<(), TCRError> {
+/// # let expectations = [
+/// # Transaction::write(0x0c, vec![0x1, 0x0]),
+/// # Transaction::write(0x0c, vec![0x1, 0x1]),
+/// # Transaction::read(0x0c, vec![0u8; 256])
+/// # ];
+/// # let mut _i2c = Mock::new(&expectations);
+/// # let i2c = _i2c.clone();
+/// let mut tcr = TinyCodeReader::new(i2c);
+/// tcr.disable_led()?;
+/// tcr.enable_led()?;
+/// let mut buf = [0u8; 256];
+///
+/// tcr.read_data(&mut buf).unwrap();
+/// # _i2c.done();
+/// # Ok(())
+/// # }
+/// ```
 #[derive(Debug, Clone)]
 pub struct TinyCodeReader<I> {
     i2c: I,
@@ -28,7 +60,7 @@ pub enum TCRError {
     /// Error on the I2C Bus
     I2cError(ErrorKind),
     /// Buffer must be atleast of length 2 or more
-    InvalidBuffer,
+    MinBufferLength,
     /// Encountered Invalid UTF-8
     Utf8Error(Utf8Error),
 }
@@ -41,7 +73,7 @@ impl defmt::Format for TCRError {
             Self::I2cError(e) => {
                 defmt::write!(f, "{:?}", Debug2Format(e));
             }
-            TCRError::InvalidBuffer => defmt::write!(f, "Buffer must be atleast len > 2"),
+            TCRError::MinBufferLength => defmt::write!(f, "Buffer must be atleast len > 2"),
             TCRError::Utf8Error(utf8_error) => defmt::write!(f, "{}", Debug2Format(utf8_error)),
         }
     }
@@ -51,6 +83,7 @@ impl<I> TinyCodeReader<I>
 where
     I: I2c,
 {
+    /// Create a new driver instance of the Tiny Code Reader.
     pub fn new(i2c: I) -> Self {
         Self { i2c }
     }
@@ -86,17 +119,39 @@ where
 /// Helper function to convert QR code bytes from Tiny Code Reader into UTF-8.
 ///
 /// Based on the Tiny Code Reader format, the first two bytes will encode the length
+///
+/// # Example
+/// ```
+/// # use tiny_code_reader::decode_qr;
+/// # use tiny_code_reader::TCRError;
+/// // OK: Length is 1 and only parses up to that position.
+/// assert!(matches!(decode_qr(&[0x1, 0x0, 0x48, 0xc4]), Ok("H")));
+///
+/// // ERR: Buffer must be atleast > 2
+/// assert!(matches!(decode_qr(&[]), Err(TCRError::MinBufferLength)));
+/// assert!(matches!(decode_qr(&[0x0]), Err(TCRError::MinBufferLength)));
+///
+/// // ERR: 0xc4 is invalid UTF8
+/// assert!(matches!( decode_qr(&[0x1, 0x0, 0xc4]), Err(TCRError::Utf8Error(_))));
+/// ```
 pub fn decode_qr(bytes: &[u8]) -> Result<&str, TCRError> {
     if bytes.len() < 2 {
-        return Err(TCRError::InvalidBuffer);
+        return Err(TCRError::MinBufferLength);
     }
     let length = u16::from_le_bytes([bytes[0], bytes[1]]) as usize;
-    core::str::from_utf8(&bytes[2..2 + length]).map_err(|e| TCRError::Utf8Error(e))
+    core::str::from_utf8(&bytes[2..2 + length]).map_err(TCRError::Utf8Error)
 }
 
 /// Converts QR bytes from Tiny Code Reader without validating the buffer.
 ///
+/// # Safety
 /// Will panic if the length of bytes is < 2.
+///
+/// # Example
+/// ```
+/// # use tiny_code_reader::decode_qr_unchecked;
+/// assert!(matches!( unsafe { decode_qr_unchecked(&[0x1, 0x0, 0x48, 0xc4]) }, "H"));
+/// ```
 pub unsafe fn decode_qr_unchecked(bytes: &[u8]) -> &str {
     let length = u16::from_le_bytes([bytes[0], bytes[1]]) as usize;
     unsafe { core::str::from_utf8_unchecked(&bytes[2..2 + length]) }
@@ -124,15 +179,32 @@ mod test_super {
         let mut tcr = TinyCodeReader::new(i2c.clone());
         tcr.disable_led().unwrap();
         tcr.enable_led().unwrap();
-        
+
+        delay.delay_ms(100);
+        i2c.done();
+    }
+
+    #[test]
+    fn test_mock_fail() {
+        let mut delay = NoopDelay::new();
+        let expectations = [
+            Transaction::write(0x0c, vec![0x1, 0x0]),
+            Transaction::write(0x0c, vec![0x1, 0x1]),
+            // Transaction::read(0xbb, vec![3, 4]).with_error(ErrorKind::Other),
+        ];
+        let mut i2c = Mock::new(&expectations);
+        let mut tcr = TinyCodeReader::new(i2c.clone());
+        tcr.disable_led().unwrap();
+        tcr.enable_led().unwrap();
+
         delay.delay_ms(100);
         i2c.done();
     }
 
     #[test]
     fn test_decode_qr() {
-        assert!(matches!(decode_qr(&[]), Err(TCRError::InvalidBuffer)));
-        assert!(matches!(decode_qr(&[0x0]), Err(TCRError::InvalidBuffer)));
+        assert!(matches!(decode_qr(&[]), Err(TCRError::MinBufferLength)));
+        assert!(matches!(decode_qr(&[0x0]), Err(TCRError::MinBufferLength)));
         assert!(matches!(
             decode_qr(&[0x1, 0x0, 0xc4]),
             Err(TCRError::Utf8Error(_))

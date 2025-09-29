@@ -4,10 +4,16 @@
 
 This crate provides a driver implementation for the Tiny Code Reader from Useful Sensors.
 
-## Example
+## Installation
+
+```bash
+cargo install 
+```
+
+## Usage
 
 ```rust
-use tiny_code_reader::TinyCodeReader;
+use tiny_code_reader::{TinyCodeReader, decode_qr};
 
 let mut tcr = TinyCodeReader::new(i2c);
 let mut buf = [0u8; 256];
